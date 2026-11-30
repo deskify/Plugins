@@ -114,7 +114,7 @@
       "description": "Конструктор форм: поля, числа, чекбоксы, списки. Результат в JSON.",
       "version": "1.0.0",
       "icon": "🧾",
-      "file": "plug  /json.py",
+      "file": "plug /json.py",
       "tags": [
         "инструменты",
         "json",
@@ -128,7 +128,7 @@
       "description": "Простая интересная игра",
       "version": "1.0.0",
       "icon": "🧩",
-      "file": "plug  /game.py",
+      "file": "plug/game.py",
       "tags": [
         "игра",
         "отдых",
