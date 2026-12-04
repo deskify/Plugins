@@ -4,22 +4,23 @@
 Растровый редактор: кисть, ластик, фигуры, заливка, текст, пипетка.
 
 Зависимость (опционально): Pillow (pip install Pillow).
-Без Pillow редактор работает, но кнопки Открыть/Сохранить отключены.
+Без Pillow редактор работает, но недоступны: открытие/сохранение, заливка,
+пипетка, отмена/повтор.
 
-Холст — обычный tkinter.Canvas. Отмена/повтор — снимки через Pillow или
-встроенный PostScript (если Pillow нет).
+Источник истины — PIL.Image; tkinter.Canvas используется только для отображения
+и предпросмотра фигур. Это позволяет корректно реализовать undo/redo/сохранение
+без Ghostscript (postscript() из Tk без него не конвертируется через PIL).
 """
 
 import os
-import io
 from datetime import datetime
 
 
 try:
-    from PIL import Image, ImageTk, ImageDraw, ImageGrab
+    from PIL import Image, ImageTk, ImageDraw, ImageFont
     HAS_PIL = True
 except ImportError:
-    Image = ImageTk = ImageDraw = None
+    Image = ImageTk = ImageDraw = ImageFont = None
     HAS_PIL = False
 
 
@@ -35,14 +36,14 @@ PALETTE = [
 ]
 
 TOOLS = {
-    "brush":   ("🖌 Кисть",     "ЛКМ — рисовать"),
-    "eraser":  ("🧽 Ластик",    "ЛКМ — стирать"),
-    "line":    ("╱ Линия",     "ЛКМ — тянуть линию"),
+    "brush":   ("🖌 Кисть",        "ЛКМ — рисовать"),
+    "eraser":  ("🧽 Ластик",       "ЛКМ — стирать"),
+    "line":    ("╱ Линия",        "ЛКМ — тянуть линию"),
     "rect":    ("▭ Прямоугольник", "ЛКМ — растянуть"),
-    "ellipse": ("◯ Эллипс",    "ЛКМ — растянуть"),
-    "fill":    ("🪣 Заливка",   "ЛКМ — залить область"),
-    "picker":  ("💧 Пипетка",   "ЛКМ — взять цвет"),
-    "text":    ("T Текст",     "ЛКМ — поставить текст"),
+    "ellipse": ("◯ Эллипс",       "ЛКМ — растянуть"),
+    "fill":    ("🪣 Заливка",      "ЛКМ — залить область"),
+    "picker":  ("💧 Пипетка",      "ЛКМ — взять цвет"),
+    "text":    ("T Текст",        "ЛКМ — поставить текст"),
 }
 
 
@@ -65,7 +66,7 @@ _state = {
     "canvas_w": 800,
     "canvas_h": 600,
     "ui": {},
-    "image": None,       # PIL.Image — мастер-копия для сохранения
+    "image": None,       # PIL.Image — мастер-копия
 }
 
 
@@ -82,11 +83,27 @@ def _rgb_to_hex(rgb):
     return "#{:02x}{:02x}{:02x}".format(*rgb[:3])
 
 
+def _load_font(size):
+    if not HAS_PIL:
+        return None
+    for name in ("segoeui.ttf", "arial.ttf", "DejaVuSans.ttf",
+                 "LiberationSans-Regular.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except (OSError, IOError):
+            continue
+    try:
+        return ImageFont.load_default()
+    except Exception:
+        return None
+
+
 # ============================================================
 #  Работа с холстом
 # ============================================================
 
 def _clear_canvas(api):
+    """Fallback без PIL: пустой Canvas с прямоугольником фона."""
     cv = _state["canvas"]
     if cv is None:
         return
@@ -96,53 +113,30 @@ def _clear_canvas(api):
     cv.tag_lower("bg")
 
 
-def _snapshot(api):
-    """Сохраняет текущее состояние холста для undo."""
+def _refresh_canvas(api):
+    """Полная перерисовка Canvas из мастер-изображения PIL."""
     cv = _state["canvas"]
+    img = _state["image"]
     if cv is None:
         return
-    try:
-        ps = cv.postscript(colormode="color")
-    except Exception:
-        ps = None
-    if ps is None:
+    if img is None:
+        _clear_canvas(api)
         return
-    _state["undo_stack"].append(ps)
-    if len(_state["undo_stack"]) > 40:
-        _state["undo_stack"].pop(0)
-    _state["redo_stack"].clear()
-
-
-def _restore_from_ps(api, ps):
-    """Восстанавливает холст из postscript-снимка.
-
-    На чистом Tk это невозможно без ImageMagick или Ghostscript, поэтому
-    если есть Pillow — конвертируем через Image.open(io.BytesIO(ps)).
-    Если нет — undo/redo отключены.
-    """
-    if not HAS_PIL:
-        return
-    try:
-        img = Image.open(io.BytesIO(ps.encode("ascii")))
-        img.load()
-    except Exception:
-        return
-    _render_image_to_canvas(api, img)
-
-
-def _render_image_to_canvas(api, img):
-    """Рисует PIL.Image на Canvas, растягивая под размер холста."""
-    cv = _state["canvas"]
-    if cv is None or img is None:
-        return
-    img = img.convert("RGB")
-    img = img.resize((_state["canvas_w"], _state["canvas_h"]), Image.LANCZOS)
-    _state["image"] = img
     tkimg = ImageTk.PhotoImage(img)
     cv.delete("all")
     cv.create_image(0, 0, anchor="nw", image=tkimg, tags=("bg",))
     cv.tag_lower("bg")
-    _state["ui"]["_tkimg"] = tkimg  # держим ссылку, иначе сборщик мусора удалит
+    cv.configure(scrollregion=(0, 0, img.width, img.height))
+    _state["ui"]["_tkimg"] = tkimg  # держим ссылку, иначе GC удалит
+
+
+def _push_undo(api):
+    if not HAS_PIL or _state["image"] is None:
+        return
+    _state["undo_stack"].append(_state["image"].copy())
+    if len(_state["undo_stack"]) > 40:
+        _state["undo_stack"].pop(0)
+    _state["redo_stack"].clear()
 
 
 def _undo(api):
@@ -152,14 +146,10 @@ def _undo(api):
     if not _state["undo_stack"]:
         api["toast"]("Нечего отменять", "info")
         return
-    current = None
-    try:
-        current = _state["canvas"].postscript(colormode="color")
-    except Exception:
-        pass
-    _state["redo_stack"].append(current)
-    ps = _state["undo_stack"].pop()
-    _restore_from_ps(api, ps)
+    if _state["image"] is not None:
+        _state["redo_stack"].append(_state["image"].copy())
+    _state["image"] = _state["undo_stack"].pop()
+    _refresh_canvas(api)
 
 
 def _redo(api):
@@ -169,29 +159,56 @@ def _redo(api):
     if not _state["redo_stack"]:
         api["toast"]("Нечего повторять", "info")
         return
-    try:
-        current = _state["canvas"].postscript(colormode="color")
-        _state["undo_stack"].append(current)
-    except Exception:
-        pass
-    ps = _state["redo_stack"].pop()
-    if ps:
-        _restore_from_ps(api, ps)
+    if _state["image"] is not None:
+        _state["undo_stack"].append(_state["image"].copy())
+    _state["image"] = _state["redo_stack"].pop()
+    _refresh_canvas(api)
 
 
 # ============================================================
-#  Рисование
+#  Рисование в PIL
+# ============================================================
+
+def _pil_dot(color_hex, w, x, y):
+    draw = ImageDraw.Draw(_state["image"])
+    r = max(1, w) / 2
+    draw.ellipse([x - r, y - r, x + r, y + r], fill=_hex_to_rgb(color_hex))
+
+
+def _pil_line(color_hex, w, x1, y1, x2, y2):
+    draw = ImageDraw.Draw(_state["image"])
+    color = _hex_to_rgb(color_hex)
+    draw.line([(x1, y1), (x2, y2)], fill=color, width=max(1, w))
+    _pil_dot(color_hex, w, x1, y1)
+    _pil_dot(color_hex, w, x2, y2)
+
+
+def _pil_shape(tool, color_hex, w, sx, sy, ex, ey):
+    if tool == "line":
+        _pil_line(color_hex, w, sx, sy, ex, ey)
+        return
+    draw = ImageDraw.Draw(_state["image"])
+    color = _hex_to_rgb(color_hex)
+    x1, x2 = sorted((sx, ex))
+    y1, y2 = sorted((sy, ey))
+    if tool == "rect":
+        draw.rectangle([x1, y1, x2, y2], outline=color, width=max(1, w))
+    elif tool == "ellipse":
+        draw.ellipse([x1, y1, x2, y2], outline=color, width=max(1, w))
+
+
+# ============================================================
+#  Обработчики мыши
 # ============================================================
 
 def _on_press(api, event):
-    _snapshot(api)
+    tool = _state["tool"]
+    cv = _state["canvas"]
+
     _state["start_x"] = event.x
     _state["start_y"] = event.y
     _state["last_x"] = event.x
     _state["last_y"] = event.y
-
-    tool = _state["tool"]
-    cv = _state["canvas"]
 
     if tool == "picker":
         _pick_color(api, event)
@@ -206,27 +223,30 @@ def _on_press(api, event):
         return
 
     if tool in ("line", "rect", "ellipse"):
-        # создаём временную фигуру
+        _push_undo(api)
         color = _state["color"]
         w = _state["width"]
         if tool == "line":
             sid = cv.create_line(event.x, event.y, event.x, event.y,
-                                  fill=color, width=w, capstyle="round")
+                                 fill=color, width=w, capstyle="round")
         elif tool == "rect":
             sid = cv.create_rectangle(event.x, event.y, event.x, event.y,
-                                       outline=color, width=w)
+                                      outline=color, width=w)
         else:
             sid = cv.create_oval(event.x, event.y, event.x, event.y,
-                                  outline=color, width=w)
+                                 outline=color, width=w)
         _state["shape_id"] = sid
         return
 
     if tool in ("brush", "eraser"):
+        _push_undo(api)
         color = _state["bg_color"] if tool == "eraser" else _state["color"]
         w = _state["width"]
         cv.create_line(event.x, event.y, event.x + 0.01, event.y + 0.01,
                        fill=color, width=w, capstyle="round", smooth=True,
                        tags=("draw",))
+        if HAS_PIL and _state["image"] is not None:
+            _pil_dot(color, w, event.x, event.y)
 
 
 def _on_drag(api, event):
@@ -241,6 +261,9 @@ def _on_drag(api, event):
         cv.create_line(_state["last_x"], _state["last_y"], event.x, event.y,
                        fill=color, width=w, capstyle="round", smooth=True,
                        tags=("draw",))
+        if HAS_PIL and _state["image"] is not None:
+            _pil_line(color, w, _state["last_x"], _state["last_y"],
+                      event.x, event.y)
         _state["last_x"] = event.x
         _state["last_y"] = event.y
         return
@@ -249,94 +272,79 @@ def _on_drag(api, event):
         sid = _state["shape_id"]
         sx, sy = _state["start_x"], _state["start_y"]
         try:
-            if tool == "line":
-                cv.coords(sid, sx, sy, event.x, event.y)
-            elif tool == "rect":
-                cv.coords(sid, sx, sy, event.x, event.y)
-            elif tool == "ellipse":
-                cv.coords(sid, sx, sy, event.x, event.y)
+            cv.coords(sid, sx, sy, event.x, event.y)
         except Exception:
             pass
 
 
 def _on_release(api, event):
     tool = _state["tool"]
-    if tool in ("line", "rect", "ellipse"):
+    if tool in ("line", "rect", "ellipse") and _state["shape_id"] is not None:
+        sx, sy = _state["start_x"], _state["start_y"]
+        ex, ey = event.x, event.y
+        if HAS_PIL and _state["image"] is not None:
+            _pil_shape(tool, _state["color"], _state["width"], sx, sy, ex, ey)
         _state["shape_id"] = None
-        # применяем "закрепление" на мастер-изображении
-        if HAS_PIL:
-            _commit_to_image(api)
-    elif tool in ("brush", "eraser"):
-        if HAS_PIL:
-            _commit_to_image(api)
     _state["last_x"] = _state["last_y"] = None
     _state["start_x"] = _state["start_y"] = None
 
 
+# ============================================================
+#  Операции редактирования
+# ============================================================
+
 def _pick_color(api, event):
-    """Пипетка: берёт цвет пикселя из мастер-изображения."""
     if not HAS_PIL or _state["image"] is None:
         api["toast"]("Пипетка требует Pillow и загруженного холста", "error")
         return
     try:
-        x = max(0, min(_state["canvas_w"] - 1, event.x))
-        y = max(0, min(_state["canvas_h"] - 1, event.y))
-        rgb = _state["image"].getpixel((x, y))
-        hex_color = _rgb_to_hex(rgb)
-        _set_color(api, hex_color)
+        img = _state["image"]
+        x = max(0, min(img.width - 1, event.x))
+        y = max(0, min(img.height - 1, event.y))
+        rgb = img.getpixel((x, y))
+        _set_color(api, _rgb_to_hex(rgb))
     except Exception as e:
         api["toast"](f"Не удалось взять цвет: {e}", "error")
 
 
 def _flood_fill(api, x, y):
-    """Заливка области. Работает через Pillow на мастер-изображении."""
     if not HAS_PIL or _state["image"] is None:
         api["toast"]("Заливка требует Pillow", "error")
         return
-
-    # Сначала фиксируем всё, что нарисовано на холсте, в мастер-изображение
-    _commit_to_image(api)
-
     img = _state["image"]
+    if not (0 <= x < img.width and 0 <= y < img.height):
+        return
+    _push_undo(api)
     try:
         ImageDraw.floodfill(img, (x, y), _hex_to_rgb(_state["color"]), thresh=30)
     except Exception as e:
         api["toast"](f"Ошибка заливки: {e}", "error")
         return
-    _render_image_to_canvas(api, img)
+    _refresh_canvas(api)
 
 
 def _ask_text(api, x, y):
-    """Спрашивает текст и рисует его на холсте."""
     from tkinter import simpledialog
-    text = simpledialog.askstring("Текст", "Введите текст:", parent=_state["window"])
+    text = simpledialog.askstring("Текст", "Введите текст:",
+                                  parent=_state["window"])
     if not text:
         return
-    cv = _state["canvas"]
-    cv.create_text(x, y, text=text, fill=_state["color"],
-                   font=("Segoe UI", max(10, _state["width"] * 3)),
-                   anchor="nw", tags=("draw",))
-    if HAS_PIL:
-        _commit_to_image(api)
-
-
-def _commit_to_image(api):
-    """Рендерит текущий Canvas в PIL.Image, чтобы заливка/сохранение работали."""
-    if not HAS_PIL:
-        return
-    cv = _state["canvas"]
-    if cv is None:
-        return
-    try:
-        ps = cv.postscript(colormode="color")
-        img = Image.open(io.BytesIO(ps.encode("ascii")))
-        img.load()
-        img = img.convert("RGB").resize((_state["canvas_w"], _state["canvas_h"]),
-                                         Image.LANCZOS)
-        _state["image"] = img
-    except Exception:
-        # если PostScript не читается — оставляем как есть
-        pass
+    if HAS_PIL and _state["image"] is not None:
+        _push_undo(api)
+        size = max(10, _state["width"] * 3)
+        font = _load_font(size)
+        draw = ImageDraw.Draw(_state["image"])
+        try:
+            draw.text((x, y), text, fill=_hex_to_rgb(_state["color"]), font=font)
+        except Exception as e:
+            api["toast"](f"Ошибка текста: {e}", "error")
+            return
+        _refresh_canvas(api)
+    else:
+        cv = _state["canvas"]
+        cv.create_text(x, y, text=text, fill=_state["color"],
+                       font=("Segoe UI", max(10, _state["width"] * 3)),
+                       anchor="nw", tags=("draw",))
 
 
 # ============================================================
@@ -352,11 +360,10 @@ def _set_tool(api, name):
             btn.configure(fg_color="#1f538d" if key == name else "gray30")
         except Exception:
             pass
-    hint = TOOLS[name][1]
     lbl = _state["ui"].get("hint")
     if lbl is not None:
         try:
-            lbl.configure(text=hint)
+            lbl.configure(text=TOOLS[name][1])
         except Exception:
             pass
 
@@ -371,30 +378,29 @@ def _set_color(api, hex_color):
             pass
 
 
-def _set_bg_color(api, hex_color):
-    _state["bg_color"] = hex_color
-
-
 def _pick_custom_color(api):
     from tkinter import colorchooser
-    rgb, hex_color = colorchooser.askcolor(color=_state["color"], parent=_state["window"])
+    _, hex_color = colorchooser.askcolor(color=_state["color"],
+                                         parent=_state["window"])
     if hex_color:
         _set_color(api, hex_color)
 
 
 def _clear(api):
-    _snapshot(api)
-    _clear_canvas(api)
     if HAS_PIL:
-        _state["image"] = Image.new("RGB", (_state["canvas_w"], _state["canvas_h"]),
+        _push_undo(api)
+        _state["image"] = Image.new("RGB",
+                                     (_state["canvas_w"], _state["canvas_h"]),
                                      _hex_to_rgb(_state["bg_color"]))
+        _refresh_canvas(api)
+    else:
+        _clear_canvas(api)
 
 
 def _save_png(api):
     if not HAS_PIL:
         api["messagebox"].showerror("Paint", "Сохранение требует Pillow.")
         return
-    _commit_to_image(api)
     img = _state["image"]
     if img is None:
         api["toast"]("Холст пуст", "error")
@@ -420,7 +426,8 @@ def _open_image(api):
         return
     path = api["filedialog"].askopenfilename(
         title="Открыть изображение",
-        filetypes=[("Изображения", "*.png *.jpg *.jpeg *.gif *.bmp"), ("Все файлы", "*.*")],
+        filetypes=[("Изображения", "*.png *.jpg *.jpeg *.gif *.bmp"),
+                   ("Все файлы", "*.*")],
     )
     if not path:
         return
@@ -429,14 +436,13 @@ def _open_image(api):
     except Exception as e:
         api["messagebox"].showerror("Ошибка", str(e))
         return
-    # подстраиваем размер холста под картинку
     w, h = img.size
     _state["canvas_w"] = w
     _state["canvas_h"] = h
+    _state["image"] = img
     cv = _state["canvas"]
     cv.configure(width=w, height=h)
-    cv.delete("all")
-    _render_image_to_canvas(api, img)
+    _refresh_canvas(api)
     _state["undo_stack"].clear()
     _state["redo_stack"].clear()
     api["toast"](f"Загружено: {os.path.basename(path)}", "success")
@@ -445,24 +451,27 @@ def _open_image(api):
 def _new_canvas(api):
     from tkinter import simpledialog
     w = simpledialog.askinteger("Новый холст", "Ширина:", initialvalue=800,
-                                 minvalue=50, maxvalue=4000, parent=_state["window"])
+                                 minvalue=50, maxvalue=4000,
+                                 parent=_state["window"])
     if not w:
         return
     h = simpledialog.askinteger("Новый холст", "Высота:", initialvalue=600,
-                                 minvalue=50, maxvalue=4000, parent=_state["window"])
+                                 minvalue=50, maxvalue=4000,
+                                 parent=_state["window"])
     if not h:
         return
     _state["canvas_w"] = w
     _state["canvas_h"] = h
     cv = _state["canvas"]
     cv.configure(width=w, height=h)
-    cv.delete("all")
-    cv.create_rectangle(0, 0, w, h, fill=_state["bg_color"], outline="", tags=("bg",))
-    cv.tag_lower("bg")
+    if HAS_PIL:
+        _state["image"] = Image.new("RGB", (w, h),
+                                     _hex_to_rgb(_state["bg_color"]))
+        _refresh_canvas(api)
+    else:
+        _clear_canvas(api)
     _state["undo_stack"].clear()
     _state["redo_stack"].clear()
-    if HAS_PIL:
-        _state["image"] = Image.new("RGB", (w, h), _hex_to_rgb(_state["bg_color"]))
 
 
 # ============================================================
@@ -496,9 +505,9 @@ def _open_paint_window(api):
         warn.pack(fill="x", padx=12, pady=(10, 4))
         ctk.CTkLabel(
             warn,
-            text="⚠ Обновите workspace до версии 1.1 и выше. Открытие/сохранение, заливка, "
-                 "пипетка и отмена недоступны.\n"
-                 "Нет библиотеки pillow",
+            text="⚠ Открытие/сохранение, заливка, пипетка, отмена и повтор "
+                 "недоступны без Pillow.\n"
+                 "Установите пакет pillow: pip install Pillow",
             text_color="white", justify="left",
             font=ctk.CTkFont(size=12),
         ).pack(padx=10, pady=8, anchor="w")
@@ -509,7 +518,8 @@ def _open_paint_window(api):
 
     def act(text, command, color="transparent"):
         ctk.CTkButton(menubar, text=text, height=30, width=110, fg_color=color,
-                      hover_color="gray30", command=command).pack(side="left", padx=2, pady=3)
+                      hover_color="gray30",
+                      command=command).pack(side="left", padx=2, pady=3)
 
     act("🆕 Новый", lambda: _new_canvas(api))
     act("📂 Открыть", lambda: _open_image(api))
@@ -523,7 +533,7 @@ def _open_paint_window(api):
     tools_frame.pack(fill="x", padx=8, pady=6)
 
     _state["ui"]["tool_buttons"] = {}
-    for key, (label, hint) in TOOLS.items():
+    for key, (label, _hint) in TOOLS.items():
         b = ctk.CTkButton(tools_frame, text=label, height=32, width=130,
                           fg_color="gray30",
                           command=lambda k=key: _set_tool(api, k))
@@ -531,14 +541,14 @@ def _open_paint_window(api):
         _state["ui"]["tool_buttons"][key] = b
 
     ctk.CTkButton(tools_frame, text="⚙", width=32, height=32, fg_color="gray30",
-                  command=lambda: _pick_custom_color(api)).pack(side="left", padx=(12, 2))
+                  command=lambda: _pick_custom_color(api)).pack(side="left",
+                                                                 padx=(12, 2))
 
     swatch = ctk.CTkLabel(tools_frame, text="", width=32, height=32,
                           fg_color=_state["color"], corner_radius=4)
     swatch.pack(side="left", padx=4)
     _state["ui"]["color_swatch"] = swatch
 
-    # Толщина
     ctk.CTkLabel(tools_frame, text="Толщина:").pack(side="left", padx=(14, 4))
     width_var = ctk.IntVar(value=_state["width"])
     width_lbl = ctk.CTkLabel(tools_frame, text=str(_state["width"]), width=32)
@@ -570,14 +580,15 @@ def _open_paint_window(api):
     for c in PALETTE:
         mk_color_btn(c).pack(side="left", padx=1, pady=6)
 
-    ctk.CTkButton(palette_frame, text="…", width=32, height=24, fg_color="gray30",
-                  command=lambda: _pick_custom_color(api)).pack(side="left", padx=6)
+    ctk.CTkButton(palette_frame, text="…", width=32, height=24,
+                  fg_color="gray30",
+                  command=lambda: _pick_custom_color(api)).pack(side="left",
+                                                                 padx=6)
 
     # ---------- Холст ----------
     canvas_outer = ctk.CTkFrame(win, fg_color="transparent")
     canvas_outer.pack(fill="both", expand=True, padx=8, pady=(0, 6))
 
-    # скролл
     xscroll = ctk.CTkScrollbar(canvas_outer, orientation="horizontal")
     yscroll = ctk.CTkScrollbar(canvas_outer, orientation="vertical")
 
@@ -598,26 +609,34 @@ def _open_paint_window(api):
     canvas_outer.rowconfigure(0, weight=1)
     canvas_outer.columnconfigure(0, weight=1)
 
-    cv.configure(scrollregion=(0, 0, _state["canvas_w"], _state["canvas_h"]))
     _state["canvas"] = cv
+    cv.configure(scrollregion=(0, 0, _state["canvas_w"], _state["canvas_h"]))
 
-    _clear_canvas(api)
     if HAS_PIL:
-        _state["image"] = Image.new("RGB", (_state["canvas_w"], _state["canvas_h"]),
+        _state["image"] = Image.new("RGB",
+                                     (_state["canvas_w"], _state["canvas_h"]),
                                      _hex_to_rgb(_state["bg_color"]))
+        _refresh_canvas(api)
+    else:
+        _clear_canvas(api)
 
-    # привязки
     cv.bind("<Button-1>", lambda e: _on_press(api, e))
     cv.bind("<B1-Motion>", lambda e: _on_drag(api, e))
     cv.bind("<ButtonRelease-1>", lambda e: _on_release(api, e))
 
-    win.bind("<Control-z>", lambda e: (_undo(api), "break")[1])
-    win.bind("<Control-y>", lambda e: (_redo(api), "break")[1])
-    win.bind("<Control-s>", lambda e: (_save_png(api), "break")[1])
-    win.bind("<Control-o>", lambda e: (_open_image(api), "break")[1])
-    win.bind("<Control-n>", lambda e: (_new_canvas(api), "break")[1])
+    def _bind(seq, func):
+        def handler(event):
+            func()
+            return "break"
+        win.bind(seq, handler)
 
-    # ---------- Подвал: подсказка ----------
+    _bind("<Control-z>", lambda: _undo(api))
+    _bind("<Control-y>", lambda: _redo(api))
+    _bind("<Control-s>", lambda: _save_png(api))
+    _bind("<Control-o>", lambda: _open_image(api))
+    _bind("<Control-n>", lambda: _new_canvas(api))
+
+    # ---------- Подвал ----------
     hint = ctk.CTkLabel(win, text=TOOLS[_state["tool"]][1],
                          font=ctk.CTkFont(size=11), text_color="gray60")
     hint.pack(fill="x", padx=14, pady=(0, 8))
