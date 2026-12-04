@@ -88,7 +88,7 @@
       "name": "Paint",
       "author": "whois",
       "description": "Растровый редактор: кисть, фигуры, заливка, экспорт в PNG.",
-      "version": "0.0.4",
+      "version": "0.1.0",
       "icon": "🎨",
       "file": "paint.py",
       "tags": [
