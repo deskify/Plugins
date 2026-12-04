@@ -9,7 +9,7 @@
       "description": "Служебный патч. ЕСЛИ ВЫ НА ВЕРСИИ 1.1.0 ИЛИ 1.1 -- СКАЧАТЬ ОБЯЗАТЕЛЬНО!.",
       "version": "1.0.0",
       "icon": "🩹",
-      "file": "plug  /path.py",
+      "file": "path.py",
       "tags": [
         "система",
         "обновление",
@@ -23,7 +23,7 @@
       "description": "Встроенный магазин: загружает каталог плагинов и устанавливает их в один клик.",
       "version": "3.0.0",
       "icon": "🛒",
-      "file": "plug  /store.py",
+      "file": "store.py",
       "tags": [
         "интернет",
         "инструменты",
@@ -37,7 +37,7 @@
       "description": "Цветные стикеры с текстом поверх всех окон. Сохраняются между запусками.",
       "version": "1.0.0",
       "icon": "📌",
-      "file": "plug  /stickers.py",
+      "file": "stickers.py",
       "tags": [
         "продуктивность",
         "заметки",
@@ -51,7 +51,7 @@
       "description": "Текущая погода в выбранном городе через Open-Meteo.",
       "version": "1.0.0",
       "icon": "🌤",
-      "file": "plug  /weather.py",
+      "file": "weather.py",
       "tags": [
         "интернет",
         "погода"
@@ -64,7 +64,7 @@
       "description": "Удобный редактор текста с форматированием, поиском и экспортом.",
       "version": "1.0.0",
       "icon": "📄",
-      "file": "plug  /notepad.py",
+      "file": "notepad.py",
       "tags": [
         "работа",
         "текст"
@@ -77,7 +77,7 @@
       "description": "Локальный музыкальный плеер: mp3, flac, wav, плейлист, повтор.",
       "version": "2.1.5",
       "icon": "🎵",
-      "file": "plug  /music.py",
+      "file": "music.py",
       "tags": [
         "музыка",
         "отдых"
@@ -90,7 +90,7 @@
       "description": "Растровый редактор: кисть, фигуры, заливка, экспорт в PNG.",
       "version": "0.0.4",
       "icon": "🎨",
-      "file": "plug  /paint.py",
+      "file": "paint.py",
       "tags": [
         "рисовалка"
       ]
@@ -102,7 +102,7 @@
       "description": "Подробное руководство по всем вкладкам и настройкам Deskify.",
       "version": "1.0.0",
       "icon": "🧾",
-      "file": "plug  /guide.py",
+      "file": "guide.py",
       "tags": [
         "гайды"
       ]
@@ -114,7 +114,7 @@
       "description": "Конструктор форм: поля, числа, чекбоксы, списки. Результат в JSON.",
       "version": "1.0.0",
       "icon": "🧾",
-      "file": "plug /json.py",
+      "file": "json.py",
       "tags": [
         "инструменты",
         "json",
@@ -128,7 +128,7 @@
       "description": "Простая интересная игра",
       "version": "1.0.0",
       "icon": "🧩",
-      "file": "plug/game.py",
+      "file": "game.py",
       "tags": [
         "игра",
         "отдых",
